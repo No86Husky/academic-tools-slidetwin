@@ -3,7 +3,7 @@ const limit = 6;
 
 export function summarize(report) {
   const {
-    slides, operations, protected_objects, renders, review_regions,
+    slides, operations, protected_objects, renders, review_regions, review_samples,
     warnings, reference_image, candidate_path, reference_path, source_path,
     source_scene_plan, ...result
   } = report;
@@ -11,7 +11,11 @@ export function summarize(report) {
     result.warning_count = warnings.length;
     result.warnings = warnings.slice(0, limit);
   }
-  if (review_regions) result.review_regions = review_regions.slice(0, limit);
+  if (review_regions) {
+    // Preserve the exact row order of review-pairs.png. Full crop boxes stay on disk.
+    result.review_regions = (review_samples ?? review_regions).slice(0, limit)
+      .map(({crop, ...tile}) => tile);
+  }
   if (renders) {
     result.render_count = renders.length;
     result.renders = renders.slice(0, limit);
@@ -42,7 +46,11 @@ export function summarize(report) {
     result.font_count = fonts.size;
     result.fonts = [...fonts].slice(0, 12);
     result.size_count = sizes.size;
-    result.sizes_pt = [...sizes].sort((a,b) => a-b).slice(0, 16);
+    const sortedSizes = [...sizes].sort((a,b) => a-b);
+    // Keep both the smallest labels and largest headings when the list is long.
+    result.sizes_pt = sortedSizes.length <= 16 ? sortedSizes :
+      [...sortedSizes.slice(0, 8), ...sortedSizes.slice(-8)];
+    if (sortedSizes.length > 16) result.omitted_size_count = sortedSizes.length - 16;
     result.issue_count = issues.length;
     result.issues = issues.slice(0, limit);
     if (slides[0]?.render_path) result.first_render = slides[0].render_path;

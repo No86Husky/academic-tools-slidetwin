@@ -150,6 +150,14 @@ try {
   const summary = makePayload(report, "report.json", null, execution, "summary");
   assert.equal(summary.report.objects, 80);
   assert.equal(summary.report.issues[0].address, "1/76");
+  const manySizes = summarize({slides: [{objects: [{
+    font_sizes_hundredth_pt: Array.from({length: 24}, (_, n) => (n + 5) * 100),
+  }]}]});
+  assert.equal(manySizes.sizes_pt.at(-1), 28);
+  assert.equal(manySizes.omitted_size_count, 8);
+  const pair = {box:[80,80,64,64], crop:[32,32,192,192]};
+  assert.deepEqual(summarize({review_regions: [{box:[0,0,64,64]},pair], review_samples:[pair]}).review_regions,
+    [{box:pair.box}]);
   assert.deepEqual(summarize({ warnings: Array(80).fill("problem") }).warning_count, 80);
   assert(!makePayload(null, "report.json", null, execution, "summary").success);
   assert(!makePayload({success:false}, "report.json", null, execution, "summary").success);

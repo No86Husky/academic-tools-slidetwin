@@ -131,7 +131,14 @@ def expand_scene(plan: dict, path: Path, warnings: list[str]) -> dict:
             if field == "size_pt":
                 sizes = list(map(float, values))
                 if max(sizes) - min(sizes) > 1.0:
-                    warnings.append(f"{role}: review size range {min(sizes):g}-{max(sizes):g} pt")
+                    # A long heading may have been squeezed into a narrow box.
+                    # Identify the outlier for local review rather than resizing it blindly.
+                    frequent, count = Counter(sizes).most_common(1)[0]
+                    outliers = [obj["id"] for obj, size in zip(peers, sizes) if size != frequent]
+                    hint = ""
+                    if count * 2 > len(sizes):
+                        hint = f". Check {', '.join(map(str, outliers[:3]))} against {frequent:g} pt peers"
+                    warnings.append(f"{role}: review size range {min(sizes):g}-{max(sizes):g} pt{hint}")
                     continue
                 target = statistics.median(sizes)
             elif support * 2 <= len(peers):

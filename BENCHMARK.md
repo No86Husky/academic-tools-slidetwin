@@ -1,5 +1,15 @@
 # Golden-sample benchmark
 
+## 0.6.0 offline regression checks
+
+The public example in `docs/demo` includes an existing PowerPoint export. The automated tests replay that export, run the structural inventory, and compare expanded and compact text-layer plans. They do not build a fresh PowerPoint file. Run `python -m unittest discover -s tests -v` with the repository dependencies installed.
+
+The public slide has 358 objects, of which 101 contain text. The projected text layer preserves 693 characters, geometry and the tested font fields. The original six highest-error tiles were concentrated in two parts of the slide. Spatial selection now limits duplicate crops and chooses up to six distinct areas. All thresholded tiles remain available in the full JSON report. The six previews alone cannot certify that every detail is correct.
+
+The standalone Node test checks compact responses. Report sizes depend on paths and sample content. The cost of reading an entire report later, model reasoning, image processing and correction passes must be measured separately. Run `tests/test_windows_integration.ps1` in an interactive desktop session for the native smoke test before accepting a desktop release.
+
+## Historical sample
+
 This benchmark records the first end-to-end reconstruction without publishing the private reference slide, source deck, or extracted artwork.
 
 The recorded golden sample validates the native PowerPoint rendering, comparison, protected-picture, and iterative correction layers introduced before v0.3. The v0.3+ image-only bootstrap and v0.4 MCP orchestration are validated structurally and must complete their Windows golden-sample run before the full image-only path is described as fully automatic.

@@ -104,6 +104,34 @@ def local_issues(absolute, mask, tile=64):
     return sorted(issues, key=lambda item: item["difference"], reverse=True)
 
 
+def review_samples(regions, width, height, limit=6, side=160):
+    """Prefer distinct parts of the page while retaining the full ranked list on disk."""
+    chosen = []
+    cells = set()
+    for spread in (True, False):
+        for region in regions:
+            x, y, w, h = region["box"]
+            cx, cy = x + w // 2, y + h // 2
+            cell = (cx * 3 // width, cy * 3 // height)
+            if spread and cell in cells:
+                continue
+            left = max(0, min(width - side, cx - side // 2))
+            top = max(0, min(height - side, cy - side // 2))
+            right, bottom = min(width, left + side), min(height, top + side)
+            area = (right - left) * (bottom - top)
+            for item in chosen:
+                a, b, c, d = item["crop"]
+                overlap = max(0, min(c, right) - max(a, left)) * max(0, min(d, bottom) - max(b, top))
+                if overlap > 0.2 * area:
+                    break
+            else:
+                cells.add(cell)
+                chosen.append({**region, "crop": [left, top, right, bottom]})
+                if len(chosen) == limit:
+                    return chosen
+    return chosen
+
+
 def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: str) -> dict:
     candidate_image = Image.open(candidate_path).convert("RGB")
     reference_image = fit_reference(Image.open(reference_path), candidate_image.size, mode)
@@ -147,18 +175,18 @@ def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: 
 
     regions = local_issues(absolute, threshold_mask)
     # Native-resolution pairs, reference on left. Leave the full heatmap on disk.
-    if regions:
-        pairs = Image.new("RGB", (322, 162 * min(6, len(regions))), "#DDDDDD")
-        for i, region in enumerate(regions[:6]):
-            x, y, w, h = region["box"]
-            left, top = max(0, x - 48), max(0, y - 48)
-            box = (left, top, min(candidate_image.width, left + 160), min(candidate_image.height, top + 160))
+    samples = review_samples(regions, *candidate_image.size)
+    if samples:
+        pairs = Image.new("RGB", (322, 162 * len(samples)), "#DDDDDD")
+        for i, region in enumerate(samples):
+            box = tuple(region["crop"])
             pairs.paste(reference_image.crop(box), (0, i * 162))
             pairs.paste(candidate_image.crop(box), (162, i * 162))
         pairs.save(output_dir / "review-pairs.png")
 
     report = {
         "review_region_count": len(regions),
+        "review_samples": samples,
         "review_regions": regions,
         "reference_path": str(reference_path.resolve()),
         "candidate_path": str(candidate_path.resolve()),

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "plugins" / "ppt-visual-reconstructor" / "scripts"))
 from prepare_image_scene import validate_and_resolve, render_svg
 from scene_tools import expand_scene, reserve_directory
-from compare_slide_images import compare
+from compare_slide_images import compare, review_samples
 
 
 class QualityTests(unittest.TestCase):
@@ -96,6 +96,14 @@ class QualityTests(unittest.TestCase):
         _, warnings = self.resolve([{"text": "A", "id": name, "box": [1, 1, 10, 10]} for name in "ab"])
         self.assertTrue(any("overlapping" in w for w in warnings))
 
+    def test_long_heading_is_flagged_by_id_without_blind_enlargement(self):
+        labels = [{"id": f"label{i}", "role": "subhead", "text": "Title",
+                   "box": [60, 80+i*60, 160, 26], "font": {"size_pt": size}}
+                  for i, size in enumerate([11.2, 11.2, 9.2])]
+        scene, warnings = self.resolve(labels, typography="normalize")
+        self.assertEqual(scene["elements"][-1]["font"]["size_pt"], 9.2)
+        self.assertIn("Check label2 against 11.2 pt peers", warnings[0])
+
     def test_refuse_output_reuse(self):
         reserve_directory(self.root / "r")
         with self.assertRaises(FileExistsError):
@@ -127,6 +135,16 @@ class QualityTests(unittest.TestCase):
         self.assertTrue(any("interleaved" in x for x in warnings))
         self.assertFalse(any("group" in x for x in scene["elements"]))
 
+    def test_review_samples_prioritize_distinct_regions(self):
+        boxes = [(64, 0), (128, 0), (256, 0), (192, 0), (0, 640), (960, 640), (512, 448)]
+        issues = [{"box": [x, y, 64, 64]} for x, y in boxes]
+        samples = review_samples(issues, 1024, 704, limit=4)
+        self.assertEqual([s["box"][:2] for s in samples], [[64, 0], [0, 640], [960, 640], [512, 448]])
+        self.assertEqual(samples[2]["crop"], [864, 544, 1024, 704])
+        self.assertEqual(len(issues), 7)
+        self.assertEqual(len(review_samples(issues[:2], 1024, 704)), 1)
+        self.assertEqual(review_samples([], 16, 16), [])
+
     def test_powershell_safety(self):
         command = shutil.which("powershell.exe") or shutil.which("pwsh")
         if not command:
@@ -144,6 +162,7 @@ class QualityTests(unittest.TestCase):
         result = compare(ref, candidate, self.root / "diff", "contain")
         self.assertGreater(result["metrics"]["pixel_similarity"], .999)
         self.assertGreater(result["review_region_count"], 0)
+        self.assertEqual(len(result["review_samples"]), 1)
         self.assertTrue(Path(result["outputs"]["review_pairs"]).is_file())
         exact = compare(ref, ref, self.root / "same", "contain")
         self.assertEqual(exact["review_region_count"], 0)
