@@ -17,6 +17,8 @@ ppt_apply_correction_plan
 ppt_compare_slide
 ```
 
+Use 0.6.0 or later. Never exit the application or toggle alerts in a shared PowerPoint session. Native inspection reads an isolated .pptx copy of the saved file. Unsaved edits in user windows remain outside the workflow. When the desktop bridge cannot run, report native validation as pending.
+
 All tool paths must be absolute. The output directory may be new; the tool creates it. The scripts below are the manual fallback when MCP tools are unavailable.
 
 1. Verify COM automation and Chinese text:

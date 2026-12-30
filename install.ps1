@@ -2,6 +2,7 @@ param(
     [string]$InstallDir = "$HOME\.codex\marketplaces\ppt-visual-tools",
     [switch]$InstallPrerequisites,
     [switch]$RunPowerPointProbe,
+    [switch]$UseLocalCheckout,
     [switch]$SkipPythonPackages
 )
 
@@ -70,10 +71,20 @@ function Require-Or-Install {
     return $path
 }
 
+if ($UseLocalCheckout) {
+    $InstallDir = $PSScriptRoot
+    $manifest = Join-Path $InstallDir "plugins\ppt-visual-reconstructor\.codex-plugin\plugin.json"
+    $safe = Join-Path $InstallDir "plugins\ppt-visual-reconstructor\scripts\safe_output.ps1"
+    if (-not (Test-Path -LiteralPath $manifest) -or -not (Test-Path -LiteralPath $safe)) {
+        throw "Run -UseLocalCheckout from an extracted, complete SlideTwin 0.6.0+ repository."
+    }
+}
 Write-Host "SlideTwin installer"
 Write-Host "Install directory: $InstallDir"
 
-$git = Require-Or-Install -Names @("git.exe", "git") -WingetId "Git.Git" -Label "Git"
+if (-not $UseLocalCheckout) {
+    $git = Require-Or-Install -Names @("git.exe", "git") -WingetId "Git.Git" -Label "Git"
+}
 $node = Require-Or-Install -Names @("node.exe", "node") -WingetId "OpenJS.NodeJS.LTS" -Label "Node.js LTS"
 $python = Require-Or-Install -Names @("py.exe", "py", "python.exe", "python") -WingetId "Python.Python.3.12" -Label "Python 3.12"
 
@@ -98,24 +109,26 @@ if ($null -eq $codex) {
     }
 }
 
-$parent = Split-Path -Parent $InstallDir
-New-Item -ItemType Directory -Path $parent -Force | Out-Null
+if (-not $UseLocalCheckout) {
+    $parent = Split-Path -Parent $InstallDir
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
 
-if (Test-Path -LiteralPath (Join-Path $InstallDir ".git")) {
-    Write-Host "Updating the existing marketplace checkout..."
-    & $git -C $InstallDir pull --ff-only
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not update the existing checkout. Resolve local Git changes in $InstallDir and rerun the installer."
+    if (Test-Path -LiteralPath (Join-Path $InstallDir ".git")) {
+        Write-Host "Updating the existing marketplace checkout..."
+        & $git -C $InstallDir pull --ff-only
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not update the existing checkout. Resolve local Git changes in $InstallDir and rerun the installer."
+        }
     }
-}
-elseif (Test-Path -LiteralPath $InstallDir) {
-    throw "Install directory already exists but is not a Git checkout: $InstallDir"
-}
-else {
-    Write-Host "Downloading the plugin repository..."
-    & $git clone $Repository $InstallDir
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not clone $Repository"
+    elseif (Test-Path -LiteralPath $InstallDir) {
+        throw "Install directory already exists but is not a Git checkout: $InstallDir"
+    }
+    else {
+        Write-Host "Downloading the plugin repository..."
+        & $git clone $Repository $InstallDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not clone $Repository"
+        }
     }
 }
 
@@ -146,6 +159,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($RunPowerPointProbe) {
+    if (-not (Test-Path -LiteralPath (Join-Path $InstallDir "plugins\ppt-visual-reconstructor\scripts\safe_output.ps1"))) {
+        throw "Refusing to run the old PowerPoint probe. Check the installed branch."
+    }
     $probe = Join-Path $InstallDir "plugins\ppt-visual-reconstructor\scripts\probe_powerpoint_v4.ps1"
     Write-Host "Running the desktop PowerPoint bridge probe..."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probe

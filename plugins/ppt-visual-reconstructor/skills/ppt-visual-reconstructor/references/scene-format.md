@@ -2,6 +2,27 @@
 
 The image-only workflow uses one semantic scene plan as the bridge between a flattened reference image, an SVG preview, and a native editable PowerPoint slide.
 
+## Compact plans (preferred since 0.6.0)
+
+Use the compact representation for generation. Existing explicit 1.0 fields are still accepted.
+A minimal shared theme and scene look like this.
+
+```json
+{"schema_version":"1.0","slide":{},
+ "styles":{"label":{"font":{"family":"Microsoft YaHei","family_latin":"Arial","size_pt":18,"bold":true}}},
+ "elements":[
+   {"id":"i1","icon":"metro","box":[80,80,60,60],"group":"transit"},
+   {"id":"t1","style":"label","text":"轨道交通","box":[160,80,260,60],"group":"transit"}]}
+```
+
+- `box` expands to `bounds_px`. Infer text, shape, line and picture kinds from `text`, `shape_type`, `points_px` and `source`. Order in the list supplies z-order by default. Keep IDs unique.
+- Define `styles` once. Elements reference them by `style`. Explicit overrides merge recursively. Use `theme_file` to reuse a local JSON object containing styles, typography and named assets across pages. Local paths in that file are relative to the theme. Keep the source files available.
+- For each distinct semantic level give an explicit style or role. With styles, `typography` defaults to `normalize`. Within a role, a strict majority wins for family and bold. A size spread of at most 1 pt snaps to the median. Larger discrepancies produce warnings for review. With plain 1.0 plans the default is `preserve`. Request it explicitly for exact typography. Use `keep_style:true` for special text. Set `family_latin` and `family_east_asian` separately when necessary.
+- `align_row` aligns top edges within six pixels for declared peers. One `group` creates a native group of adjacent shapes in stacking order. Interleaved elements get a warning and stay separate. Inspect new group addresses before applying corrections.
+- Reuse a checked UTF-8 string map with `text_file` and per-element `text_ref`. Independently check numeric values, formulas, sources and signs against the original image.
+- Reuse original assets with `"assets":{"mark":{"type":"file","path":"mark.svg"}}` and `"asset":"mark"`. Prefer the actual vector or high-resolution source. Never swap a logo, chart or artwork with a generic icon. Only use the built-in line icons for an appropriate matching symbol. Supported values are `metro`, `bus`, `hospital`, `person`, `pin`, `database`, `chart`, `park`. Optional `color` sets the stroke. A bitmap icon should use `role:"icon"` so the preparation report flags inadequate detail.
+- Check every warning. Snap or align only where the source supports it. The resolved scene contains the expanded fields below.
+
 ## Coordinate system
 
 - Express all element bounds in reference-image pixels.

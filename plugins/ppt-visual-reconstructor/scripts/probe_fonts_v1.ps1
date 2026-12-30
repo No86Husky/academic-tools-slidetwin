@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 }
@@ -13,7 +14,7 @@ catch {
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $env:TEMP ("ppt-visual-reconstructor-fonts-" + [guid]::NewGuid().ToString("N"))
 }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = New-SlideTwinDirectory $OutputDirectory
 $resultPath = Join-Path $OutputDirectory "font-probe.json"
 
 $targets = @(

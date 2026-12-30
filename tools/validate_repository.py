@@ -40,6 +40,10 @@ def main() -> int:
         ROOT / "install.sh",
         PLUGIN / ".mcp.json",
         PLUGIN / "scripts" / "mcp-server.mjs",
+        PLUGIN / "scripts" / "report.mjs",
+        PLUGIN / "scripts" / "safe_output.ps1",
+        PLUGIN / "scripts" / "icons.json",
+        PLUGIN / "scripts" / "scene_tools.py",
         PLUGIN / "scripts" / "prepare_image_scene.py",
         PLUGIN / "scripts" / "build_powerpoint_from_scene_v1.ps1",
         PLUGIN / "skills" / "ppt-visual-reconstructor" / "references" / "scene-format.md",
@@ -63,8 +67,8 @@ def main() -> int:
     for key in ("description", "author", "skills", "interface"):
         if key not in manifest:
             fail(f"plugin.json is missing {key}")
-    if manifest.get("version") != "0.5.0":
-        fail("Repository release and plugin manifest must be version 0.5.0")
+    if manifest.get("version") != "0.6.0":
+        fail("Repository release and plugin manifest must be version 0.6.0")
     if manifest.get("mcpServers") != "./.mcp.json":
         fail("plugin.json must declare the bundled MCP server")
 

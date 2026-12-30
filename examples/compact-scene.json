@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "slide": {"width_px":1600, "height_px":900, "background":"#FFFFFF"},
+  "theme_file": "compact-theme.json",
+  "elements": [
+    {"id":"title", "style":"title", "box":[80,52,1300,70], "text":"出行方式与日常服务"},
+    {"id":"metro", "icon":"metro", "box":[300,300,100,100], "group":"Transit"},
+    {"id":"t1", "style":"label", "align_row":"captions", "box":[150,420,400,60], "text":"轨道交通", "group":"Transit"},
+    {"id":"medical", "icon":"hospital", "box":[1100,300,100,100], "group":"Healthcare"},
+    {"id":"t2", "style":"label", "align_row":"captions", "box":[950,422,400,60], "text":"基础医疗", "group":"Healthcare"}
+  ]
+}

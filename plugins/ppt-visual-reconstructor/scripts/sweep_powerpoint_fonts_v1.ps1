@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 }
@@ -19,7 +20,7 @@ $sourcePath = (Resolve-Path -LiteralPath $PresentationPath).Path
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $env:TEMP ("ppt-visual-reconstructor-font-sweep-" + [guid]::NewGuid().ToString("N"))
 }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = New-SlideTwinDirectory $OutputDirectory
 $renderDirectory = Join-Path $OutputDirectory "renders"
 New-Item -ItemType Directory -Path $renderDirectory -Force | Out-Null
 $resultPath = Join-Path $OutputDirectory "font-sweep-result.json"
@@ -76,17 +77,16 @@ try {
     $stage = "starting PowerPoint COM"
     Write-Host "[1/4] Starting PowerPoint COM..."
     $powerPoint = New-Object -ComObject PowerPoint.Application
-    $powerPoint.DisplayAlerts = 1
 
     $variantNumber = 0
     foreach ($variant in $variants) {
         $variantNumber++
         $stage = "rendering font variant $($variant.slug)"
         Write-Host ("[2/4] Rendering variant {0}/{1}: {2}" -f $variantNumber, $variants.Count, $variant.slug)
-        $variantPath = Join-Path $OutputDirectory ($variant.slug + ".pptx")
-        Copy-Item -LiteralPath $sourcePath -Destination $variantPath -Force
+        $variantPath = Copy-SlideTwinDeck $sourcePath $OutputDirectory
         $presentation = $powerPoint.Presentations.Open($variantPath, 0, 0, 0)
 
+        Assert-SlideTwinDocument $presentation $variantPath
         $textShapeCount = 0
         $resolvedFonts = @{}
         for ($slideIndex = 1; $slideIndex -le $presentation.Slides.Count; $slideIndex++) {
@@ -107,6 +107,7 @@ try {
             }
         }
 
+        Assert-SlideTwinDocument $presentation $variantPath
         $presentation.Save()
         $slideWidth = [double]$presentation.PageSetup.SlideWidth
         $slideHeight = [double]$presentation.PageSetup.SlideHeight
@@ -128,8 +129,7 @@ try {
             renders = $renderPaths
         }
 
-        $presentation.Saved = -1
-        $presentation.Close()
+        Close-SlideTwinDocument $presentation $variantPath
         $presentation = $null
         Remove-Item -LiteralPath $variantPath -Force
     }
@@ -146,9 +146,6 @@ try {
 
     $stage = "creating render archive"
     Write-Host "[4/4] Creating render archive..."
-    if (Test-Path -LiteralPath $zipPath) {
-        Remove-Item -LiteralPath $zipPath -Force
-    }
     Compress-Archive -Path (Join-Path $renderDirectory "*.png") -DestinationPath $zipPath -CompressionLevel Optimal
 }
 catch {
@@ -165,19 +162,10 @@ catch {
 finally {
     if ($presentation -ne $null) {
         try {
-            $presentation.Saved = -1
-            $presentation.Close()
+            Close-SlideTwinDocument $presentation $variantPath
         }
         catch {
             Write-Warning "Could not close the active font-sweep presentation automatically."
-        }
-    }
-    if ($powerPoint -ne $null) {
-        try {
-            $powerPoint.Quit()
-        }
-        catch {
-            Write-Warning "Could not close PowerPoint automatically."
         }
     }
 }

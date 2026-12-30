@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import copy
 import html
 import json
 import math
@@ -15,6 +14,8 @@ from typing import Any
 
 import numpy as np
 from PIL import Image
+
+from scene_tools import asset_file, check_picture, expand_scene, layout_groups, reserve_directory, write_icon
 
 
 SUPPORTED_KINDS = {"text", "shape", "line", "image"}
@@ -69,11 +70,6 @@ def parse_box(value: Any, field: str) -> list[float]:
     require(all(math.isfinite(item) for item in box), f"{field} contains a non-finite number")
     require(box[2] > 0 and box[3] > 0, f"{field} width and height must be positive")
     return box
-
-
-def safe_id(value: str) -> str:
-    normalized = re.sub(r"[^a-zA-Z0-9._-]+", "-", value).strip("-.")
-    return normalized or "element"
 
 
 def color_to_rgb(value: str) -> np.ndarray:
@@ -210,7 +206,8 @@ def text_svg(element: dict[str, Any], px_per_pt: float) -> str:
     font = element.get("font") or {}
     paragraph = element.get("paragraph") or {}
     size_px = float(font.get("size_pt", 18)) * px_per_pt
-    family = html.escape(str(font.get("family", "Microsoft YaHei")), quote=True)
+    preferred = [font.get(k) for k in ("family_latin", "family_east_asian", "family")]
+    family = html.escape(", ".join(dict.fromkeys(name for name in preferred if name)), quote=True)
     color = validate_color(str(font.get("color", "#000000")), f"{element['id']}.font.color")
     weight = "700" if bool(font.get("bold", False)) else "400"
     style = "italic" if bool(font.get("italic", False)) else "normal"
@@ -227,7 +224,8 @@ def text_svg(element: dict[str, Any], px_per_pt: float) -> str:
         text_x = x + margin_left
         anchor = "start"
     lines = str(element.get("text", "")).splitlines() or [""]
-    line_height = float(paragraph.get("line_height", 1.2)) * size_px
+    line_height = (float(paragraph["line_spacing_pt"]) * px_per_pt if "line_spacing_pt" in paragraph
+                   else float(paragraph.get("line_height", 1.2)) * size_px)
     baseline = y + margin_top + size_px
     tspans = []
     for index, line in enumerate(lines):
@@ -290,7 +288,10 @@ def validate_and_resolve(
     reference: Image.Image,
     assets_dir: Path,
 ) -> tuple[dict[str, Any], list[str]]:
-    resolved = copy.deepcopy(plan)
+    warnings: list[str] = []
+    asset_names: set[str] = set()
+    icon_cache = {}
+    resolved = expand_scene(plan, plan_path, warnings)
     require(str(resolved.get("schema_version")) == "1.0", "schema_version must be 1.0")
     slide = resolved.get("slide")
     require(isinstance(slide, dict), "slide is required")
@@ -301,17 +302,20 @@ def validate_and_resolve(
     slide["height_px"] = height_px
     slide.setdefault("width_pt", 960)
     slide.setdefault("height_pt", float(slide["width_pt"]) * height_px / width_px)
+    for dim in ("width_pt", "height_pt"):
+        slide[dim] = float(slide[dim])
+        require(math.isfinite(slide[dim]) and slide[dim] > 0, f"Invalid {dim}")
     slide["background"] = validate_color(str(slide.get("background", "#FFFFFF")), "slide.background")
 
     elements = resolved.get("elements")
     require(isinstance(elements, list), "elements must be an array")
     seen: set[str] = set()
-    warnings: list[str] = []
     for index, element in enumerate(elements):
         require(isinstance(element, dict), f"elements[{index}] must be an object")
         element_id = str(element.get("id", "")).strip()
         require(element_id != "", f"elements[{index}].id is required")
         require(element_id not in seen, f"Duplicate element id: {element_id}")
+        element["id"] = element_id
         seen.add(element_id)
         kind = str(element.get("kind", ""))
         require(kind in SUPPORTED_KINDS, f"Unsupported kind for {element_id}: {kind}")
@@ -328,7 +332,7 @@ def validate_and_resolve(
             shape_type = str(element.get("shape_type", "rectangle"))
             require(shape_type in SUPPORTED_SHAPES, f"Unsupported shape_type for {element_id}: {shape_type}")
         if kind == "text":
-            require("text" in element, f"{element_id}.text is required")
+            require(isinstance(element.get("text"), str), f"{element_id}.text must be a string")
         if kind == "image":
             source = element.get("source")
             require(isinstance(source, dict), f"{element_id}.source is required")
@@ -340,13 +344,22 @@ def validate_and_resolve(
                     area_ratio < 0.95 or bool(element.get("guide_only", False)),
                     f"{element_id} covers nearly the full slide; full-slide raster output is not allowed",
                 )
-                asset_path = assets_dir / f"{safe_id(element_id)}.png"
+                asset_path = asset_file(assets_dir, element_id, index, asset_names)
                 crop_reference_asset(reference, element, asset_path)
+            elif source_type == "icon":
+                asset_path = write_icon(element, assets_dir, icon_cache)
             elif source_type == "file":
                 asset_path = resolve_source_file(str(source.get("path", "")), plan_path)
+                source["path"] = str(asset_path)
             else:
                 raise ValueError(f"Unsupported source.type for {element_id}: {source_type}")
+            if not element.get("guide_only") and not element.get("exclude_from_final"):
+                check_picture(element, asset_path, slide, warnings)
+                w, h = element["bounds_px"][2:]
+                require(w * h < width_px * height_px * 0.95, f"{element_id}: full-slide raster output is not allowed")
             source["asset_path"] = str(asset_path.resolve())
+    elements.sort(key=lambda item: (int(item["z"]), item["id"]))
+    layout_groups(elements, warnings)
 
     resolved["reference_image"] = str(reference_path.resolve())
     return resolved, warnings
@@ -359,7 +372,7 @@ def main() -> int:
     output_dir = args.output_dir.resolve()
     require(reference_path.is_file(), f"Reference image does not exist: {reference_path}")
     require(plan_path.is_file(), f"Scene plan does not exist: {plan_path}")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    reserve_directory(output_dir)
     assets_dir = output_dir / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
 

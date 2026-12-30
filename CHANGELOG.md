@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (candidate)
+
+- Restrict PowerPoint automation to hidden documents owned by the current task. Stop calling application-wide exit and suppressing alerts. Keep repeated runs separate.
+- Add compact scene styles, shared themes, optional text maps, separate language fonts, adjacent semantic groups, named SVG artwork and eight built-in vector symbols.
+- Prevent crop collisions, check effective bitmap resolution and text boxes, and flag local differences even with high global scores.
+- Return concise MCP responses by default with complete reports on disk. Add regression checks for concurrent runs, error handling and equivalent scene expansion.
+- Native Windows PowerPoint rendering still needs an interactive Windows integration test.
+
 ## 0.5.0
 
 - Renamed the public product to SlideTwin to avoid confusion with similarly named projects.

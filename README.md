@@ -1,5 +1,18 @@
 # SlideTwin
 
+> **0.6.0 candidate · Windows safety update**
+> 旧版在结束任务时可能关闭其他 PowerPoint 窗口。新版仅处理隐藏的新稿和独立副本，保留旧版输出。建议在更新后检查 `ppt_environment_status` 返回的版本，确认是 0.6.0 再运行桌面任务。当前分支需要在真实 Office 环境完成渲染验收。
+>
+> This branch is a release candidate. Before using desktop tools check the installed server version. Use the local checkout instructions below to avoid installing an older branch.
+
+## What's new in 0.6.0
+
+- Hidden task-owned presentations, private copies for inspection and edits, and no application-wide exit or alert changes. Native inspection uses the saved .pptx on disk. Save any changes you want inspected before starting.
+- Compact [scene](examples/compact-scene.json) and [theme](examples/compact-theme.json) files. Reuse text styles and vector assets, separate Latin and East Asian fonts, normalize only peers, or explicitly preserve typography. See the [scene reference](plugins/ppt-visual-reconstructor/skills/ppt-visual-reconstructor/references/scene-format.md).
+- Inspect local image warnings, text overflow and mixed font sizes. A high overall similarity can hide a missing icon. Check the lossless review pairs (reference left, candidate right), plus the full heatmap. A successful tool call alone does not certify visual quality.
+- Every MCP call that writes reports accepts `detail` with default `summary`, optional `full` and diagnostic `debug`. Override with `SLIDETWIN_DETAIL`. Complete reports stay on disk. Each call allocates a fresh subdirectory under the supplied output directory, so always follow the returned report path. Standalone Python tools require empty output directories or a new inventory filename.
+- Run `python -m unittest discover -s tests -v` and `node tests/test_mcp_server.mjs` to reproduce the offline checks. They include simulated windows and character counts for two fixtures. Actual token usage depends on the client and workload.
+
 SlideTwin (formerly PPT Visual Reconstructor) is a Codex plugin and Windows companion toolkit for creating a high-fidelity editable PowerPoint slide from only a reference image.
 
 Upload one PNG or JPEG. The plugin decomposes it into semantic text, simple shapes, lines, icons, and complex image regions; creates an SVG intermediate; builds a new editable PPTX with desktop PowerPoint; and iteratively compares the native render with the reference. Selected artwork and photographs remain separate raster images while text and simple graphics become native editable objects. Existing SVG and PPTX files are optional accelerators, not required inputs.
@@ -167,25 +180,22 @@ plugins/ppt-visual-reconstructor/  # retained internal compatibility ID
         └── references/
 ```
 
-## Install from GitHub
+## Install this checkout on Windows
 
-### One command on Windows 11
-
-Open PowerShell and copy only the command below. It downloads the public installer, installs missing prerequisites with `winget`, registers the marketplace, installs the plugin, and runs the PowerPoint bridge probe:
+Download the intended branch or commit and extract it to a permanent folder. Open PowerShell in the folder containing `install.ps1`. To register this local source without fetching a different branch, use the following command.
 
 ```powershell
-$p = Join-Path $env:TEMP "install-slidetwin.ps1"; Invoke-WebRequest "https://raw.githubusercontent.com/No86Husky/academic-tools-slidetwin/main/install.ps1" -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p -InstallPrerequisites -RunPowerPointProbe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -UseLocalCheckout
 ```
 
-The prerequisite switch authorizes installation of Git, Node.js LTS, Python 3.12, Codex CLI, `numpy`, and `Pillow`. Omit `-InstallPrerequisites` when those commands already exist. You may download and inspect `install.ps1` before running it.
+The installer needs the Codex CLI, Node.js and Python 3.10+. It installs the Python dependencies unless you add `-SkipPythonPackages`. Use `-InstallPrerequisites` only if you intend to install missing prerequisites. Restart Codex and check that `ppt_environment_status` reports 0.6.0 before running any desktop operation. An existing marketplace registration may still point to the previous checkout.
+
+For native acceptance on an idle Windows desktop with PowerPoint, run `powershell.exe -NoProfile -File .\tests\test_windows_integration.ps1`. This optional smoke test only uses synthetic documents in a fresh temporary folder. It checks native grouping, edits and input-file preservation. It does not measure reconstruction fidelity.
 
 ### Manual install
 
-If Git and Codex CLI are already available:
-
 ```powershell
-git clone https://github.com/No86Husky/academic-tools-slidetwin.git "$HOME\academic-tools-slidetwin"
-codex plugin marketplace add "$HOME\academic-tools-slidetwin"
+codex plugin marketplace add .
 codex plugin add ppt-visual-reconstructor@ppt-visual-tools
 ```
 

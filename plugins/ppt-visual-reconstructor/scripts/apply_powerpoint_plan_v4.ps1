@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 }
@@ -23,7 +24,7 @@ $resolvedPlanPath = (Resolve-Path -LiteralPath $PlanPath).Path
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $env:TEMP ("ppt-visual-reconstructor-apply-" + [guid]::NewGuid().ToString("N"))
 }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = New-SlideTwinDirectory $OutputDirectory
 $renderDirectory = Join-Path $OutputDirectory "renders"
 New-Item -ItemType Directory -Path $renderDirectory -Force | Out-Null
 $outputPath = Join-Path $OutputDirectory "reconstructed.pptx"
@@ -167,6 +168,7 @@ function Set-TextFontName {
     $textRange = $Shape.TextFrame.TextRange
     $before = [string](Get-SafeProperty { $textRange.Font.Name } "")
     $textRange.Font.Name = $FontName
+    $textRange.Font.NameFarEast = $FontName
     $resolved = [string](Get-SafeProperty { $textRange.Font.Name } "")
     return [ordered]@{
         op = "set_font_name"
@@ -202,7 +204,7 @@ function Convert-OfficeRgbToHex {
     return "#{0:X2}{1:X2}{2:X2}" -f $red, $green, $blue
 }
 
-Copy-Item -LiteralPath $sourcePath -Destination $outputPath -Force
+$workingPath = Copy-SlideTwinDeck $sourcePath $OutputDirectory
 $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
 
 $powerPoint = $null
@@ -216,11 +218,11 @@ try {
     $stage = "starting PowerPoint COM"
     Write-Host "[1/7] Starting PowerPoint COM..."
     $powerPoint = New-Object -ComObject PowerPoint.Application
-    $powerPoint.DisplayAlerts = 1
 
     $stage = "opening copied presentation"
     Write-Host "[2/7] Opening the copied presentation..."
-    $presentation = $powerPoint.Presentations.Open($outputPath, 0, 0, 0)
+    $presentation = $powerPoint.Presentations.Open($workingPath, 0, 0, 0)
+    Assert-SlideTwinDocument $presentation $workingPath
 
     $stage = "capturing protected objects"
     Write-Host "[3/7] Capturing protected image fingerprints..."
@@ -446,6 +448,7 @@ try {
 
     $stage = "saving presentation"
     Write-Host "[6/7] Saving the reconstructed presentation..."
+    Assert-SlideTwinDocument $presentation $workingPath
     $presentation.Save()
 
     $stage = "rendering slides"
@@ -489,24 +492,16 @@ catch {
 finally {
     if ($presentation -ne $null) {
         try {
-            $presentation.Saved = -1
-            $presentation.Close()
+            Close-SlideTwinDocument $presentation $workingPath
         }
         catch {
             Write-Warning "Could not close the output presentation automatically."
         }
     }
-    if ($powerPoint -ne $null) {
-        try {
-            $powerPoint.Quit()
-        }
-        catch {
-            Write-Warning "Could not close PowerPoint automatically."
-        }
-    }
 }
 
 if ($result.success) {
+    [IO.File]::Move($workingPath, $outputPath)
     $result.output_sha256 = (Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash
 }
 $result | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $resultPath -Encoding UTF8

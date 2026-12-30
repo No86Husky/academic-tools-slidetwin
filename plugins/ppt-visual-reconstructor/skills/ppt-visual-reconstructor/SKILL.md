@@ -9,6 +9,14 @@ This Skill preserves the original invocation used by existing installations and 
 
 Treat desktop PowerPoint's own export as the rendering authority. Do not declare visual fidelity from a third-party renderer alone.
 
+## Working efficiently and safely
+
+- Use SlideTwin 0.6.0 or newer for desktop automation. Older releases can exit an existing PowerPoint session. Never call application Quit or change session alerts. Work only on private hidden decks and isolated copies.
+- Keep the default summary. Read individual affected records from the local report by ID or address when necessary. Use full or debug detail only for diagnosis. Follow returned paths since each call uses a distinct output folder.
+- Analyze the original at full resolution. Write compact plans with a shared theme, roles, aligned rows, named vector assets and contiguous semantic groups. See the compact section of the scene format. Preserve text exactly. Respect special fonts. Reuse an existing project theme only if it fits this page.
+- Check the native render. Review the local reference/candidate pairs for flagged regions and examine other differences on the full heatmap as needed. Verify numbers, labels, missing icons, word wrapping and editability separately. A high global score cannot certify these. Recheck all changes after rendering.
+- Use targeted corrections. Stop when all quality gates pass or after two consecutive passes without improvement. Report remaining problems. Never reduce reference resolution, flatten the page or omit quality checks to meet a cost target.
+
 ## Primary promise
 
 A high-resolution reference PNG or JPEG is the only required user input. Do not require the user to first create an SVG or draft PPTX.

@@ -3,6 +3,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 
 # Keep the script source ASCII-only so Windows PowerShell 5.1 cannot decode
 # embedded CJK literals with the wrong legacy code page.
@@ -19,7 +20,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $env:TEMP ("ppt-visual-reconstructor-probe-" + [guid]::NewGuid().ToString("N"))
 }
 
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = New-SlideTwinDirectory $OutputDirectory
 $pptxPath = Join-Path $OutputDirectory "powerpoint-probe.pptx"
 $pngPath = Join-Path $OutputDirectory "powerpoint-probe.png"
 $resultPath = Join-Path $OutputDirectory "powerpoint-probe.json"
@@ -35,7 +36,6 @@ try {
 
     $stage = "creating hidden presentation"
     Write-Host "[2/7] Creating a hidden presentation..."
-    $powerPoint.DisplayAlerts = 1
     # WithWindow=0 avoids the visible startup window and third-party add-in UI.
     $presentation = $powerPoint.Presentations.Add(0)
 
@@ -58,6 +58,7 @@ try {
 
     $stage = "saving PPTX"
     Write-Host "[5/7] Saving the PPTX..."
+    Assert-SlideTwinDocument $presentation
     $presentation.SaveAs($pptxPath, 24)
 
     $stage = "exporting PNG"
@@ -91,24 +92,15 @@ catch {
 finally {
     if ($presentation -ne $null) {
         try {
-            $presentation.Saved = -1
-            $presentation.Close()
+            Close-SlideTwinDocument $presentation
         }
         catch {
             Write-Warning "Could not close the test presentation automatically: $($_.Exception.Message)"
         }
     }
-    if ($powerPoint -ne $null) {
-        try {
-            $powerPoint.Quit()
-        }
-        catch {
-            Write-Warning "Could not close PowerPoint automatically: $($_.Exception.Message)"
-        }
-    }
 }
 
-$result | ConvertTo-Json -Depth 5 | Set-Content -Path $resultPath -Encoding UTF8
+$result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $resultPath -Encoding UTF8
 $result | ConvertTo-Json -Depth 5
 Write-Host "Probe files: $OutputDirectory"
 

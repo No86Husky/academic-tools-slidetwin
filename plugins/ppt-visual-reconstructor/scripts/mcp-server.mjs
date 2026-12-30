@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { makePayload } from "./report.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const SERVER_NAME = "slidetwin-tools";
-const SERVER_VERSION = "0.5.0";
+const SERVER_VERSION = "0.6.0";
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const DEFAULT_PROTOCOL = "2025-06-18";
 const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
@@ -207,13 +208,21 @@ const TOOLS = [
   },
 ];
 
+const detailLevels = ["summary", "full", "debug"];
+for (const tool of TOOLS.slice(1)) {
+  tool.inputSchema.properties.detail = {
+    type: "string", enum: detailLevels,
+    description: "Default summary. Full report on disk. debug adds execution logs.",
+  };
+}
+
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
 function textResult(payload, isError = false) {
   return {
-    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(payload) }],
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -238,8 +247,9 @@ function existingFile(value, label) {
 
 function outputDirectory(value) {
   const resolved = absolutePath(value, "output_directory");
+  // Each call owns a fresh directory, even when several jobs share a root.
   fs.mkdirSync(resolved, { recursive: true });
-  return resolved;
+  return fs.mkdtempSync(path.join(resolved, "run-"));
 }
 
 function integerInRange(value, fallback, minimum, maximum, label) {
@@ -340,7 +350,7 @@ function powershellArgs(scriptName, namedArguments) {
   return args;
 }
 
-async function runWithReport(command, args, reportPath) {
+async function runWithReport(detail, command, args, reportPath) {
   const execution = await runProcess(command, args);
   let report = null;
   let report_error = null;
@@ -349,13 +359,7 @@ async function runWithReport(command, args, reportPath) {
   } catch (error) {
     report_error = `Could not parse report JSON: ${error.message}`;
   }
-  const payload = {
-    success: execution.exit_code === 0 && !execution.timed_out,
-    report_path: reportPath,
-    report,
-    report_error,
-    execution,
-  };
+  const payload = makePayload(report, reportPath, report_error, execution, detail);
   return textResult(payload, !payload.success);
 }
 
@@ -379,8 +383,11 @@ async function probeCommand(command, args) {
 async function callTool(name, input) {
   const args = input && typeof input === "object" && !Array.isArray(input) ? input : {};
 
+  const detail = args.detail ?? process.env.SLIDETWIN_DETAIL ?? "summary";
+  if (!detailLevels.includes(detail)) throw new Error("detail must be summary, full or debug");
   if (name === "ppt_environment_status") {
     const requiredScripts = [
+      "scene_tools.py", "safe_output.ps1", "report.mjs", "icons.json",
       "prepare_image_scene.py",
       "build_powerpoint_from_scene_v1.ps1",
       "inspect_powerpoint_v1.ps1",
@@ -434,6 +441,7 @@ async function callTool(name, input) {
     requireWindows(name);
     const output = outputDirectory(args.output_directory);
     return runWithReport(
+      detail,
       powershellCommand(),
       powershellArgs("probe_powerpoint_v4.ps1", [["OutputDirectory", output]]),
       path.join(output, "powerpoint-probe.json"),
@@ -445,6 +453,7 @@ async function callTool(name, input) {
     const plan = existingFile(args.scene_plan_path, "scene_plan_path");
     const output = outputDirectory(args.output_directory);
     return runWithReport(
+      detail,
       pythonCommand(),
       [
         path.join(scriptDirectory, "prepare_image_scene.py"),
@@ -466,6 +475,7 @@ async function callTool(name, input) {
     const output = outputDirectory(args.output_directory);
     const width = integerInRange(args.render_width, 1600, 800, 7680, "render_width");
     return runWithReport(
+      detail,
       powershellCommand(),
       powershellArgs("build_powerpoint_from_scene_v1.ps1", [
         ["ReferenceImagePath", reference],
@@ -483,6 +493,7 @@ async function callTool(name, input) {
     const output = outputDirectory(args.output_directory);
     const width = integerInRange(args.render_width, 1600, 800, 7680, "render_width");
     return runWithReport(
+      detail,
       powershellCommand(),
       powershellArgs("inspect_powerpoint_v1.ps1", [
         ["PresentationPath", presentation],
@@ -498,6 +509,7 @@ async function callTool(name, input) {
     const output = outputDirectory(args.output_directory);
     const reportPath = path.join(output, "pptx-structure.json");
     return runWithReport(
+      detail,
       pythonCommand(),
       [path.join(scriptDirectory, "inspect_pptx.py"), presentation, "--output", reportPath],
       reportPath,
@@ -513,6 +525,7 @@ async function callTool(name, input) {
       throw new Error("fit must be contain, cover, or stretch.");
     }
     return runWithReport(
+      detail,
       pythonCommand(),
       [
         path.join(scriptDirectory, "compare_slide_images.py"),
@@ -536,6 +549,7 @@ async function callTool(name, input) {
     const output = outputDirectory(args.output_directory);
     const width = integerInRange(args.render_width, 1600, 800, 7680, "render_width");
     return runWithReport(
+      detail,
       powershellCommand(),
       powershellArgs("apply_powerpoint_plan_v4.ps1", [
         ["PresentationPath", presentation],

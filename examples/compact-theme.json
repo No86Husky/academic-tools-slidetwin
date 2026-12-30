@@ -1,0 +1,13 @@
+{
+  "typography": "normalize",
+  "styles": {
+    "title": {
+      "font": {"family":"Microsoft YaHei", "family_latin":"Arial", "size_pt":28, "bold":true, "color":"#16395A"},
+      "paragraph": {"vertical_align":"middle", "word_wrap":false}
+    },
+    "label": {
+      "font": {"family":"Microsoft YaHei", "family_latin":"Arial", "size_pt":18, "color":"#16395A"},
+      "paragraph": {"vertical_align":"middle", "align":"center"}
+    }
+  }
+}

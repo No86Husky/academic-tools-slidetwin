@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 }
@@ -19,7 +20,7 @@ $resolvedPresentation = (Resolve-Path -LiteralPath $PresentationPath).Path
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $OutputDirectory = Join-Path $env:TEMP ("ppt-visual-reconstructor-inspect-" + [guid]::NewGuid().ToString("N"))
 }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+$OutputDirectory = New-SlideTwinDirectory $OutputDirectory
 $renderDirectory = Join-Path $OutputDirectory "renders"
 New-Item -ItemType Directory -Path $renderDirectory -Force | Out-Null
 $resultPath = Join-Path $OutputDirectory "powerpoint-inspection.json"
@@ -92,6 +93,8 @@ function Get-ShapeRecord {
             $text = [string](Get-SafeProperty { $textRange.Text } "")
             $textStyle = [ordered]@{
                 font_name = [string](Get-SafeProperty { $textRange.Font.Name } "")
+                font_east_asian = [string](Get-SafeProperty { $textRange.Font.NameFarEast } "")
+                overflow = Get-SafeProperty { [bool]($Shape.TextFrame2.TextRange.BoundHeight -gt ($Shape.Height + 1) -or $Shape.TextFrame2.TextRange.BoundWidth -gt ($Shape.Width + 1)) } $null
                 font_size_pt = [double](Get-SafeProperty { $textRange.Font.Size } 0)
                 bold = [int](Get-SafeProperty { $textRange.Font.Bold } 0)
                 italic = [int](Get-SafeProperty { $textRange.Font.Italic } 0)
@@ -172,11 +175,12 @@ try {
     $stage = "starting PowerPoint COM"
     Write-Host "[1/5] Starting PowerPoint COM..."
     $powerPoint = New-Object -ComObject PowerPoint.Application
-    $powerPoint.DisplayAlerts = 1
 
     $stage = "opening presentation"
     Write-Host "[2/5] Opening the presentation read-only and without a window..."
-    $presentation = $powerPoint.Presentations.Open($resolvedPresentation, -1, 0, 0)
+    $snapshot = Copy-SlideTwinDeck $resolvedPresentation $OutputDirectory
+    $presentation = $powerPoint.Presentations.Open($snapshot, -1, 0, 0)
+    Assert-SlideTwinDocument $presentation $snapshot
 
     $slideWidth = [double]$presentation.PageSetup.SlideWidth
     $slideHeight = [double]$presentation.PageSetup.SlideHeight
@@ -235,18 +239,11 @@ catch {
 finally {
     if ($presentation -ne $null) {
         try {
-            $presentation.Close()
+            Close-SlideTwinDocument $presentation $snapshot
+            [IO.File]::Delete($snapshot)
         }
         catch {
             Write-Warning "Could not close the inspected presentation automatically."
-        }
-    }
-    if ($powerPoint -ne $null) {
-        try {
-            $powerPoint.Quit()
-        }
-        catch {
-            Write-Warning "Could not close PowerPoint automatically."
         }
     }
 }

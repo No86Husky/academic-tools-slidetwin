@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import { makePayload, summarize } from "../plugins/ppt-visual-reconstructor/scripts/report.mjs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
@@ -43,7 +46,7 @@ function request(method, params = {}) {
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(new Error(`Timed out waiting for MCP response ${id}. stderr: ${stderr}`));
-    }, 10_000);
+    }, 30_000);
     pending.set(id, {
       resolve: (value) => {
         clearTimeout(timeout);
@@ -61,7 +64,7 @@ try {
     clientInfo: { name: "repository-test", version: "1.0.0" },
   });
   assert.equal(initialized.result.serverInfo.name, "slidetwin-tools");
-  assert.equal(initialized.result.serverInfo.version, "0.5.0");
+  assert.equal(initialized.result.serverInfo.version, "0.6.0");
 
   child.stdin.write(
     `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`,
@@ -101,6 +104,59 @@ try {
   const invalidPath = JSON.parse(invalidPathResponse.result.content[0].text);
   assert.match(invalidPath.error, /absolute path/);
 
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "slidetwin-test-"));
+  try {
+    const ref = path.join(rootDir, "reference.png");
+    const plan = path.join(rootDir, "scene.json");
+    const out = path.join(rootDir, "out");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    fs.writeFileSync(ref, Buffer.from(png, "base64"));
+    fs.writeFileSync(plan, JSON.stringify({
+      schema_version: "1.0", slide: {}, styles: {title: {font: {size_pt: 32}}},
+      elements: [{id: "t1", style: "title", text: "同济", box: [0,0,1,1]}],
+    }));
+    async function prepare(detail) {
+      const response = await request("tools/call", {
+        name: "ppt_prepare_image_scene",
+        arguments: { reference_image_path: ref, scene_plan_path: plan, output_directory: out, detail },
+      });
+      return JSON.parse(response.result.content[0].text);
+    }
+    const [first, concurrent] = await Promise.all([prepare("summary"), prepare("summary")]);
+    assert(concurrent.success && concurrent.report_path !== first.report_path);
+    assert.equal(first.success, true, first.error);
+    assert.equal(first.report.element_count, 1);
+    assert(!first.execution);
+    const original = fs.readFileSync(first.report_path, "utf8");
+    const [second, debug] = await Promise.all([prepare("full"), prepare("debug")]);
+    assert(second.success && debug.success);
+    assert.equal(new Set([first, second, debug].map(r => r.report_path)).size, 3);
+    assert.deepEqual(JSON.parse(fs.readFileSync(second.report_path, "utf8")), second.report);
+    assert.equal(fs.readFileSync(first.report_path, "utf8"), original);
+    assert(debug.execution.stdout.length > 0);
+    assert(!(await prepare("invalid")).success);
+    fs.writeFileSync(plan, "{}");
+    const bad = await prepare("summary");
+    assert(!bad.success && bad.error && !bad.execution);
+  } finally {
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+  const slides = [{ slide_number: 1, objects: Array.from({length: 80}, (_, i) => ({
+    name: "标题-" + i, text: "重复标题示例", address: "1/" + (i+1),
+    text_style: { font_size_pt: 18, font_name: "Arial", overflow: i === 75 },
+  })) }];
+  const report = { success: true, slides };
+  const execution = { exit_code: 0, stdout: JSON.stringify(report) };
+  const summary = makePayload(report, "report.json", null, execution, "summary");
+  assert.equal(summary.report.objects, 80);
+  assert.equal(summary.report.issues[0].address, "1/76");
+  assert.deepEqual(summarize({ warnings: Array(80).fill("problem") }).warning_count, 80);
+  assert(!makePayload(null, "report.json", null, execution, "summary").success);
+  assert(!makePayload({success:false}, "report.json", null, execution, "summary").success);
+  const before = JSON.stringify({report, execution}).length;
+  const after = JSON.stringify(summary).length;
+  assert(after < before / 10);
+  console.log("Synthetic 80-object inspection response (characters):", before, "to", after);
   console.log("MCP server protocol test passed");
 } finally {
   child.stdin.end();

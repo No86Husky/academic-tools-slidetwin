@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from scene_tools import reserve_directory
+
 
 def fit_reference(reference: Image.Image, size: tuple[int, int], mode: str) -> Image.Image:
     target_width, target_height = size
@@ -86,6 +88,22 @@ def difference_bounds(mask: np.ndarray) -> dict[str, int] | None:
     }
 
 
+def local_issues(absolute, mask, tile=64):
+    """Identify local omissions even when the global score is high."""
+    issues = []
+    height, width = mask.shape
+    for y in range(0, height, tile):
+        for x in range(0, width, tile):
+            region = mask[y:y+tile, x:x+tile]
+            changed = int(region.sum())
+            if changed < 16 or changed < 0.02 * region.size:
+                continue
+            error = float(absolute[y:y+tile, x:x+tile].mean()) / 255
+            issues.append({"box": [x, y, region.shape[1], region.shape[0]],
+                           "difference": round(error, 5), "pixels": changed})
+    return sorted(issues, key=lambda item: item["difference"], reverse=True)
+
+
 def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: str) -> dict:
     candidate_image = Image.open(candidate_path).convert("RGB")
     reference_image = fit_reference(Image.open(reference_path), candidate_image.size, mode)
@@ -111,7 +129,7 @@ def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: 
     threshold_mask = max_channel_difference >= 30
     different_pixel_ratio = float(threshold_mask.mean())
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    reserve_directory(output_dir)
     aligned_reference_path = output_dir / "aligned-reference.png"
     overlay_path = output_dir / "overlay.png"
     heatmap_path = output_dir / "difference-heatmap.png"
@@ -127,7 +145,21 @@ def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: 
     heatmap[:, :, 2] = (40 * (1.0 - magnitude)).astype(np.uint8)
     Image.fromarray(heatmap, mode="RGB").save(heatmap_path)
 
+    regions = local_issues(absolute, threshold_mask)
+    # Native-resolution pairs, reference on left. Leave the full heatmap on disk.
+    if regions:
+        pairs = Image.new("RGB", (322, 162 * min(6, len(regions))), "#DDDDDD")
+        for i, region in enumerate(regions[:6]):
+            x, y, w, h = region["box"]
+            left, top = max(0, x - 48), max(0, y - 48)
+            box = (left, top, min(candidate_image.width, left + 160), min(candidate_image.height, top + 160))
+            pairs.paste(reference_image.crop(box), (0, i * 162))
+            pairs.paste(candidate_image.crop(box), (162, i * 162))
+        pairs.save(output_dir / "review-pairs.png")
+
     report = {
+        "review_region_count": len(regions),
+        "review_regions": regions,
         "reference_path": str(reference_path.resolve()),
         "candidate_path": str(candidate_path.resolve()),
         "fit_mode": mode,
@@ -148,6 +180,8 @@ def compare(reference_path: Path, candidate_path: Path, output_dir: Path, mode: 
             "difference_heatmap": str(heatmap_path.resolve()),
         },
     }
+    if regions:
+        report["outputs"]["review_pairs"] = str((output_dir / "review-pairs.png").resolve())
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return report
 

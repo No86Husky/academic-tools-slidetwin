@@ -1,6 +1,6 @@
 {
   "name": "ppt-visual-reconstructor",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "SlideTwin recreates a high-fidelity editable PowerPoint slide from one reference image with callable local reconstruction tools.",
   "author": {
     "name": "No86Husky and contributors",

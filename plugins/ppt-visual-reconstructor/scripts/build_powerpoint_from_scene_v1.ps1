@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "safe_output.ps1")
 try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 }
@@ -229,8 +230,8 @@ function Add-NativeText {
     $range = $textFrame.TextRange
     $range.Text = [string]$Element.text
     $font = $Element.font
-    $range.Font.Name = [string]$font.family
-    $range.Font.NameFarEast = [string]$font.family
+    $range.Font.Name = if ($font.family_latin) { [string]$font.family_latin } else { [string]$font.family }
+    $range.Font.NameFarEast = if ($font.family_east_asian) { [string]$font.family_east_asian } else { [string]$font.family }
     $range.Font.Size = Get-NumberOrDefault $font.size_pt 18
     $range.Font.Bold = if (Get-BooleanOrDefault $font.bold $false) { -1 } else { 0 }
     $range.Font.Italic = if (Get-BooleanOrDefault $font.italic $false) { -1 } else { 0 }
@@ -258,6 +259,7 @@ function Add-NativeText {
         $range.ParagraphFormat.SpaceAfter = [double]$paragraph.space_after_pt
     }
     if ($null -ne $paragraph.line_spacing_pt) {
+        $range.ParagraphFormat.LineRuleWithin = 0
         $range.ParagraphFormat.SpaceWithin = [double]$paragraph.line_spacing_pt
     }
     return $shape
@@ -299,12 +301,11 @@ try {
         $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
         $OutputDirectory = Join-Path ([System.IO.Path]::GetDirectoryName($planPath)) "image-only-output-$stamp"
     }
-    $outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
-    [System.IO.Directory]::CreateDirectory($outputPath) | Out-Null
-    $resultPath = Join-Path $outputPath "image-only-build-result.json"
+    $outputPath = New-SlideTwinDirectory $OutputDirectory -PrepareInPython
 
     Write-Step "[2/8] Preparing raster regions and semantic SVG..."
-    $python = Get-Command python -ErrorAction SilentlyContinue
+    $pythonCommand = if ($env:PYTHON) { $env:PYTHON } else { "python" }
+    $python = Get-Command $pythonCommand -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $python) {
         throw "Python was not found on PATH. Install Python 3.10 or newer and reopen PowerShell."
     }
@@ -313,6 +314,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Scene preparation failed with exit code $LASTEXITCODE"
     }
+    $resultPath = Join-Path $outputPath "image-only-build-result.json"
     $resolvedPlanPath = Join-Path $outputPath "scene-plan.resolved.json"
     if (-not [System.IO.File]::Exists($resolvedPlanPath)) {
         throw "Resolved scene plan was not created"
@@ -323,10 +325,10 @@ try {
 
     Write-Step "[3/8] Starting desktop PowerPoint..."
     $powerPoint = New-Object -ComObject PowerPoint.Application
-    $powerPoint.Visible = -1
 
     Write-Step "[4/8] Creating a blank presentation and native slide canvas..."
-    $presentation = $powerPoint.Presentations.Add()
+    $presentation = $powerPoint.Presentations.Add(0)
+    Assert-SlideTwinDocument $presentation
     $presentation.PageSetup.SlideWidth = [double]$scene.slide.width_pt
     $presentation.PageSetup.SlideHeight = [double]$scene.slide.height_pt
     $slide = $presentation.Slides.Add(1, 12)
@@ -345,11 +347,15 @@ try {
     }
 
     Write-Step "[5/8] Building native text, shapes, lines, and protected pictures..."
-    $orderedElements = @($scene.elements | Sort-Object @{Expression = { [int]$_.z }}, @{Expression = { [string]$_.id }})
+    # Preparation has sorted the actual build order, including equal-z names.
+    $orderedElements = @($scene.elements | Where-Object { -not $_.exclude_from_final -and -not $_.guide_only })
+    $groupMembers = @()
+    $groupCount = 0
+    $textVerified = 0
+    $warnings = @($scenePreparation.warnings)
+    $elementIndex = 0
     foreach ($element in $orderedElements) {
-        if ([bool]$element.exclude_from_final -or [bool]$element.guide_only) {
-            continue
-        }
+        $elementIndex++
         $created = $null
         switch ([string]$element.kind) {
             "shape" { $created = Add-NativeShape $slide $element $scaleX $scaleY }
@@ -362,11 +368,40 @@ try {
         if ($counts.ContainsKey($classification)) {
             $counts[$classification] += 1
         }
+        if ($element.kind -eq "text") {
+            $frame = $created.TextFrame2
+            $content = $frame.TextRange
+            $linePattern = '\r\n?|\x0b'
+            $expected = ([string]$element.text) -replace $linePattern, "`n"
+            $actual = ([string]$content.Text) -replace $linePattern, "`n"
+            if ($expected -cne $actual) { throw ("PowerPoint changed text for " + $element.id) }
+            $textVerified++
+            if ($content.BoundHeight -gt ($created.Height + 1) -or $content.BoundWidth -gt ($created.Width + 1)) {
+                $warnings += "Check text overflow or wrapping: " + $element.id
+            }
+            $expectedCjk = if ($element.font.family_east_asian) { $element.font.family_east_asian } else { $element.font.family }
+            if ($content.Font.NameFarEast -ne $expectedCjk) {
+                $warnings += "Check East Asian font substitution: " + $element.id
+            }
+        }
         Release-ComObjectSafely $created
+        if ($element.group) {
+            $groupMembers += [int]$slide.Shapes.Count
+            if ($elementIndex -eq $orderedElements.Count -or $orderedElements[$elementIndex].group -cne $element.group) {
+                if ($groupMembers.Count -gt 1) {
+                    $groupShape = $slide.Shapes.Range([object[]]$groupMembers).Group()
+                    $groupShape.Name = [string]$element.group
+                    $groupCount++
+                    Release-ComObjectSafely $groupShape
+                }
+                $groupMembers = @()
+            }
+        }
     }
 
     Write-Step "[6/8] Saving the editable PPTX..."
     $pptxPath = Join-Path $outputPath "reconstructed-from-image.pptx"
+    Assert-SlideTwinDocument $presentation
     $presentation.SaveAs($pptxPath, 24)
 
     Write-Step "[7/8] Exporting a native PowerPoint render..."
@@ -377,6 +412,9 @@ try {
     Write-Step "[8/8] Writing the build report..."
     $result = [ordered]@{
         success = $true
+        warnings = $warnings
+        text_verified_count = $textVerified
+        group_count = $groupCount
         reference_image = $referencePath
         source_scene_plan = $planPath
         resolved_scene_plan = $resolvedPlanPath
@@ -415,10 +453,7 @@ catch {
 }
 finally {
     if ($null -ne $presentation) {
-        try { $presentation.Close() } catch {}
-    }
-    if ($null -ne $powerPoint) {
-        try { $powerPoint.Quit() } catch {}
+        Close-SlideTwinDocument $presentation
     }
     Release-ComObjectSafely $slide
     Release-ComObjectSafely $presentation
